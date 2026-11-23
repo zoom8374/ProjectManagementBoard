@@ -75,4 +75,42 @@ namespace ProjectManagementBoard.Contracts
         /// <summary>Makes the content font one step bigger (+1) or smaller (-1); the tool clamps to its own limits.</summary>
         void ChangeFontSize(int step);
     }
+
+    /// <summary>
+    /// Optional, implemented next to <see cref="IBoardTool"/>: the small icon shown for the tool in "+ 새 관리 툴".
+    /// Without it the board shows a generic document icon.
+    /// </summary>
+    public interface IBoardToolIcon
+    {
+        /// <summary>One Segoe MDL2 Assets glyph, e.g. "\uE787" (calendar).</summary>
+        string IconGlyph { get; }
+
+        /// <summary>Background of the icon tile, "#RRGGBB".</summary>
+        string IconColor { get; }
+    }
+
+    /// <summary>
+    /// Optional, implemented next to <see cref="IBoardToolInstance"/>: tells the tool which project file (*.pmb) the board has
+    /// open, so the tool can keep big files (captures, attachments) in the project's files folder instead of its state.
+    /// Called right after <see cref="IBoardToolInstance.LoadState"/> and again whenever the project file changes (open, new,
+    /// save as) or its edit permission changes. Store paths relative to <see cref="BoardProjectFiles.FolderOf"/> so the
+    /// project can move (another PC, a NAS drive letter) together with its folder.
+    /// </summary>
+    public interface IBoardToolProjectFile
+    {
+        /// <param name="projectFilePath">Full path of the open *.pmb, or null while the project has never been saved.</param>
+        /// <param name="readOnly">True when someone else is editing the shared project: the tool must not add or remove files.</param>
+        void SetProjectFile(string? projectFilePath, bool readOnly);
+    }
+
+    /// <summary>Where a project keeps its big files: next to "A.pmb" the folder "A.files" (copied along by 다른 이름으로 저장).</summary>
+    public static class BoardProjectFiles
+    {
+        public const string FolderSuffix = ".files";
+
+        /// <summary>"D:\P\A.pmb" → "D:\P\A.files".</summary>
+        public static string FolderOf(string projectFilePath) =>
+            System.IO.Path.Combine(System.IO.Path.GetDirectoryName(projectFilePath) ?? "",
+                                   System.IO.Path.GetFileNameWithoutExtension(projectFilePath) + FolderSuffix);
+    }
 }

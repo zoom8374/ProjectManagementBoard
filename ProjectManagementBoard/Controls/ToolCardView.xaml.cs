@@ -121,6 +121,11 @@ namespace ProjectManagementBoard.Controls
                 if (_instance is IBoardToolResizeRequest resizable) resizable.ResizeRequested += OnToolResizeRequested;
                 ToolHost.Child = _instance.View;
                 FontButtons.Visibility = _instance is IBoardToolFontSize ? Visibility.Visible : Visibility.Collapsed;
+                if (_instance is IBoardToolProjectFile projectAware)
+                {
+                    projectAware.SetProjectFile(ProjectContext.FilePath, ProjectContext.ReadOnly);
+                    ProjectContext.Changed += OnProjectChanged;
+                }
                 Placeholder.Visibility = Visibility.Collapsed;
             }
             catch (Exception ex)
@@ -134,6 +139,14 @@ namespace ProjectManagementBoard.Controls
         private void FontMinus_Click(object sender, RoutedEventArgs e) => (_instance as IBoardToolFontSize)?.ChangeFontSize(-1);
 
         private void FontPlus_Click(object sender, RoutedEventArgs e) => (_instance as IBoardToolFontSize)?.ChangeFontSize(1);
+
+        /// <summary>The open project file (or its edit permission) changed: tell a tool that keeps files next to it.</summary>
+        private void OnProjectChanged(object? sender, EventArgs e)
+        {
+            if (_instance is not IBoardToolProjectFile projectAware) return;
+            try { projectAware.SetProjectFile(ProjectContext.FilePath, ProjectContext.ReadOnly); }
+            catch (Exception) { /* a failing tool never takes the board down */ }
+        }
 
         /// <summary>The docked tool asked for a bigger/smaller card (e.g. CalendarTool opening its Schedule panel); eased like any resize.</summary>
         private void OnToolResizeRequested(object? sender, Vector delta)
@@ -158,6 +171,7 @@ namespace ProjectManagementBoard.Controls
         {
             CaptureState();
             if (_instance is IBoardToolResizeRequest resizable) resizable.ResizeRequested -= OnToolResizeRequested;
+            ProjectContext.Changed -= OnProjectChanged;
             (_instance as IDisposable)?.Dispose();
             _instance = null;
             Model.PropertyChanged -= OnModelChanged;

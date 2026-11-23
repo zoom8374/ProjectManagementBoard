@@ -2,7 +2,9 @@
   <Folder Name="/Tools/">
     <Project Path="Tools/CalendarTool/CalendarTool/CalendarTool.csproj" />
     <Project Path="Tools/CheckMemoTool/CheckMemoTool/CheckMemoTool.csproj" />
+    <Project Path="Tools/MailTool/MailTool/MailTool.csproj" />
     <Project Path="Tools/MemoTool/MemoTool/MemoTool.csproj" />
+    <Project Path="Tools/TaskSheetTool/TaskSheetTool/TaskSheetTool.csproj" />
   </Folder>
   <Project Path="ProjectManagementBoard.Contracts/ProjectManagementBoard.Contracts.csproj" />
   <Project Path="ProjectManagementBoard/ProjectManagementBoard.csproj" />
