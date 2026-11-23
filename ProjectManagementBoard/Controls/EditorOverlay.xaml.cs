@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
@@ -8,7 +9,10 @@ using ProjectManagementBoard.Models;
 
 namespace ProjectManagementBoard.Controls
 {
-    public enum FieldKind { Text, Color, Path, Choice }
+    public enum FieldKind { Text, Color, Path, Choice, List }
+
+    /// <summary>One row of a <see cref="FieldKind.List"/> field: an icon tile, a title (the value) and a description.</summary>
+    public record ListChoice(string Title, string Description, string Glyph, string Color);
 
     public class EditField : ObservableObject
     {
@@ -25,6 +29,9 @@ namespace ProjectManagementBoard.Controls
 
         /// <summary>Choice fields: the options shown as select buttons (the field's Value is the picked one).</summary>
         public IReadOnlyList<string> Options { get; init; } = Array.Empty<string>();
+
+        /// <summary>List fields: the rows shown in a scrollable list (the field's Value is the picked row's Title).</summary>
+        public IReadOnlyList<ListChoice> Items { get; init; } = Array.Empty<ListChoice>();
 
         /// <summary>Path fields: shows a 찾기 button that returns the picked path (null = cancelled).</summary>
         public Func<string, string?>? Browse { get; init; }
@@ -63,6 +70,9 @@ namespace ProjectManagementBoard.Controls
         public Action? Discard { get; init; }
 
         public string DiscardText { get; init; } = "저장 안 함";
+
+        /// <summary>White dialog with dark text (e.g. the tool picker) instead of the tinted dark one.</summary>
+        public bool Light { get; init; }
     }
 
     /// <summary>In-window modal popup (dimmed backdrop + animated dialog) used for all text/color editing.</summary>
@@ -109,7 +119,8 @@ namespace ProjectManagementBoard.Controls
             HintText.Visibility = request.Fields.Count == 0 ? Visibility.Collapsed : Visibility.Visible; // confirm: buttons only
             Visibility = Visibility.Visible;
 
-            ApplyTint(request.Tint ?? DefaultTint, animate: false);
+            ApplyLight(request.Light);
+            ApplyTint(request.Light ? "#FFFFFF" : request.Tint ?? DefaultTint, animate: false);
             if (request.TintFollowsValue && request.Fields.FirstOrDefault(f => f.Kind == FieldKind.Color) is { } colorField)
             {
                 _tintSource = colorField;
@@ -160,6 +171,33 @@ namespace ProjectManagementBoard.Controls
             Animate(DialogScale, ScaleTransform.ScaleYProperty, null, 0.95, 160, ease);
 
             Closed?.Invoke(this, EventArgs.Empty);
+        }
+
+        private static readonly string[] AlphaKeys =
+            { "Fg0A", "Fg14", "Fg1A", "Fg1C", "Fg22", "Fg26", "Fg30", "Fg33", "Fg38", "Fg40", "Fg4D", "Fg55", "Fg66", "Fg99", "FgB3", "FgCC", "FgD0" };
+
+        /// <summary>
+        /// Light dialogs: the white-alpha brushes (Fg##, used through DynamicResource by the buttons, fields and scrollbar)
+        /// and the list-row brushes are overridden on DialogRoot with dark/white versions, so the same templates read on white.
+        /// </summary>
+        private void ApplyLight(bool light)
+        {
+            var res = DialogRoot.Resources;
+            foreach (var k in AlphaKeys) res.Remove(k);
+            foreach (var k in new[] { "ThemeText", "ListRowBg", "ListRowLine", "ListRowHover", "ListRowSelected" }) res.Remove(k);
+            DialogRoot.ClearValue(TextElement.ForegroundProperty);
+            DialogBody.BorderBrush = new SolidColorBrush(light ? Color.FromRgb(0xD9, 0xD9, 0xD9) : Color.FromArgb(0x66, 0xFF, 0xFF, 0xFF));
+            if (!light) return;
+
+            var ink = Color.FromRgb(0x20, 0x20, 0x20);
+            foreach (var k in AlphaKeys)
+                res[k] = new SolidColorBrush(Color.FromArgb(Convert.ToByte(k.Substring(2), 16), ink.R, ink.G, ink.B));
+            res["ThemeText"] = new SolidColorBrush(ink);
+            res["ListRowBg"] = new SolidColorBrush(Colors.White);
+            res["ListRowLine"] = new SolidColorBrush(Color.FromRgb(0xE7, 0xE6, 0xE6));
+            res["ListRowHover"] = new SolidColorBrush(Color.FromRgb(0xF5, 0xF5, 0xF5));
+            res["ListRowSelected"] = new SolidColorBrush(Color.FromRgb(0xFF, 0xF2, 0xCC));
+            TextElement.SetForeground(DialogRoot, new SolidColorBrush(ink));
         }
 
         private void OnTintSourceChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
@@ -216,6 +254,21 @@ namespace ProjectManagementBoard.Controls
             var button = (FrameworkElement)sender;
             var field = button.SelfAndAncestors().OfType<ItemsControl>().First().DataContext as EditField;
             if (field != null && button.DataContext is string option) field.Value = option;
+        }
+
+        private void ListChoice_Click(object sender, RoutedEventArgs e)
+        {
+            var button = (FrameworkElement)sender;
+            var field = button.SelfAndAncestors().OfType<ItemsControl>().First().DataContext as EditField;
+            if (field != null && button.DataContext is ListChoice item) field.Value = item.Title;
+        }
+
+        /// <summary>Double-click a row: pick it and confirm right away.</summary>
+        private void ListChoice_DoubleClick(object sender, MouseButtonEventArgs e)
+        {
+            ListChoice_Click(sender, e);
+            e.Handled = true;
+            Close(save: true);
         }
 
         private void Swatch_Click(object sender, RoutedEventArgs e)

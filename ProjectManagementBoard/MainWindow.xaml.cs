@@ -83,9 +83,24 @@ namespace ProjectManagementBoard
                     if (file.BackgroundColor != null && ColorUtil.TryParse(file.BackgroundColor, out _))
                         _settings.BackgroundColor = file.BackgroundColor;
                     _currentFilePath = last;
+                    if (_share.ActiveLockByOther(last) is { } other)
+                    {
+                        _readOnly = true;
+                        _startupNotice = $"{ProjectShare.Describe(other)} 님이 편집 중이라 읽기 전용으로 열었어요";
+                    }
+                    else _share.TryLock(last);
+                    _share.RememberWrite(last);
                 }
-                catch (Exception) { _cards.Clear(); _groups.Clear(); }
+                catch (Exception) { _cards.Clear(); _groups.Clear(); _currentFilePath = null; }
             }
+            ProjectContext.Set(_currentFilePath, _readOnly);   // before any card docks its tool
+            _share.LockLost += (_, info) =>
+            {
+                _readOnly = true;
+                ProjectContext.Set(_currentFilePath, true);
+                UpdateFileTitle();
+                ShowToast($"{ProjectShare.Describe(info)} 님이 편집을 가져가서 읽기 전용으로 바뀌었어요", withUndo: false);
+            };
             var background = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 1) };
             background.GradientStops.Add(_bgTop);
             background.GradientStops.Add(_bgBottom);
@@ -120,6 +135,7 @@ namespace ProjectManagementBoard
                 _dirtyTimer.Start();
                 if (_catalog.Errors.Count > 0)
                     ShowToast($"관리 툴 {_catalog.Errors.Count}개를 불러오지 못했어요: {_catalog.Errors[0]}", withUndo: false);
+                if (_startupNotice != null) ShowToast(_startupNotice, withUndo: false);
                 Dispatcher.BeginInvoke(DispatcherPriority.Loaded, FitAll);
             };
         }
@@ -269,6 +285,58 @@ namespace ProjectManagementBoard
         // The project file being edited (null until first saved: 저장 then asks where to save).
         private string? _currentFilePath;
 
+        // Shared projects (NAS): who holds the edit lock, and whether this window only views the file.
+        private readonly ProjectShare _share = new();
+        private bool _readOnly;
+        private string? _startupNotice;
+
+        /// <summary>Switches to <paramref name="path"/>: takes its lock (unless read-only), remembers its write time, tells the tools.</summary>
+        private void SetProject(string? path, bool readOnly)
+        {
+            _currentFilePath = path;
+            _readOnly = path != null && readOnly;
+            if (path == null) _share.Release();
+            else
+            {
+                if (_readOnly) _share.Release(); else _share.TryLock(path);
+                _share.RememberWrite(path);
+            }
+            ProjectContext.Set(path, _readOnly);
+            UpdateFileTitle();
+        }
+
+        private static bool SamePath(string? a, string? b) =>
+            a != null && b != null && string.Equals(System.IO.Path.GetFullPath(a), System.IO.Path.GetFullPath(b), StringComparison.OrdinalIgnoreCase);
+
+        /// <summary>다른 이름으로 저장: brings the project's files folder (captures, attachments) along, without overwriting anything.</summary>
+        private void CopyProjectFiles(string? fromProject, string toProject)
+        {
+            if (fromProject == null) return;
+            var src = BoardProjectFiles.FolderOf(fromProject);
+            var dst = BoardProjectFiles.FolderOf(toProject);
+            if (!Directory.Exists(src) || SamePath(src, dst)) return;
+            ShowToast("첨부 폴더를 함께 복사하고 있어요…", withUndo: false);
+            Task.Run(() =>
+            {
+                Directory.CreateDirectory(dst);
+                foreach (var dir in Directory.EnumerateDirectories(src, "*", SearchOption.AllDirectories))
+                    Directory.CreateDirectory(System.IO.Path.Combine(dst, System.IO.Path.GetRelativePath(src, dir)));
+                foreach (var file in Directory.EnumerateFiles(src, "*", SearchOption.AllDirectories))
+                {
+                    var target = System.IO.Path.Combine(dst, System.IO.Path.GetRelativePath(src, file));
+                    if (!File.Exists(target)) File.Copy(file, target);
+                }
+            }).ContinueWith(t => Dispatcher.InvokeAsync(() => ShowToast(t.Exception == null
+                ? $"첨부 폴더를 ‘{System.IO.Path.GetFileName(dst)}’로 복사했어요"
+                : $"첨부 폴더를 복사하지 못했어요: {t.Exception.GetBaseException().Message}", withUndo: false)));
+        }
+
+        protected override void OnClosed(EventArgs e)
+        {
+            _share.Release();
+            base.OnClosed(e);
+        }
+
         private const string FileFilter = "Project Management Board 파일 (*.pmb)|*.pmb|모든 파일 (*.*)|*.*";
         private const string AppTitle = "Project Management Board";
 
@@ -308,8 +376,33 @@ namespace ProjectManagementBoard
             return dialog.ShowDialog(this) == true && WriteFile(dialog.FileName);
         }
 
-        private bool WriteFile(string path)
+        private bool WriteFile(string path, bool force = false)
         {
+            bool samePath = SamePath(path, _currentFilePath);
+            if (samePath && _readOnly)
+            {
+                ShowToast("읽기 전용으로 열려 있어요. ‘다른 이름으로 저장’으로 따로 저장할 수 있어요", withUndo: false);
+                return false;
+            }
+            if (!samePath && _share.ActiveLockByOther(path) is { } holder)
+            {
+                ShowToast($"{ProjectShare.Describe(holder)} 님이 그 파일을 편집 중이라 덮어쓸 수 없어요", withUndo: false);
+                return false;
+            }
+            if (samePath && !force && _share.ChangedOnDisk(path))
+            {
+                Editor.Show(new EditRequest("다른 곳에서 먼저 저장했어요", Array.Empty<EditField>(), 0,
+                    Save: () => Dispatcher.InvokeAsync(() => WriteFile(path, force: true)))
+                {
+                    Message = "이 프로젝트를 연 뒤에 다른 사람(또는 다른 PC)이 저장한 내용이 있어요.\n" +
+                              "덮어쓰면 그 변경은 사라져요. 내 내용을 다른 이름으로 저장해 두고 비교하는 것을 권해요.",
+                    SaveText = "덮어쓰기",
+                    Discard = () => Dispatcher.InvokeAsync(() => SaveAs()),
+                    DiscardText = "다른 이름으로 저장",
+                });
+                return false;
+            }
+            string? oldPath = _currentFilePath;
             CaptureToolStates();
             try
             {
@@ -325,7 +418,12 @@ namespace ProjectManagementBoard
                 ShowToast($"저장하지 못했어요: {ex.Message}", withUndo: false);
                 return false;
             }
-            _currentFilePath = path;
+            if (samePath) _share.RememberWrite(path);
+            else
+            {
+                CopyProjectFiles(oldPath, path);
+                SetProject(path, readOnly: false);
+            }
             RememberFile(path);
             TakeSavedBaseline();
             ShowToast($"‘{System.IO.Path.GetFileName(path)}’에 저장했어요", withUndo: false);
@@ -366,7 +464,28 @@ namespace ProjectManagementBoard
             if (dialog.ShowDialog(this) == true) OpenProjectFile(dialog.FileName);
         }
 
+        /// <summary>Opens <paramref name="path"/>; when someone else holds its lock, asks: read-only, or take the lock over.</summary>
         private void OpenProjectFile(string path)
+        {
+            if (_share.ActiveLockByOther(path) is not { } other)
+            {
+                LoadProjectFile(path, readOnly: false);
+                return;
+            }
+            Editor.Show(new EditRequest("다른 사람이 편집 중이에요", Array.Empty<EditField>(), 0,
+                Save: () => Dispatcher.InvokeAsync(() => LoadProjectFile(path, readOnly: true)))
+            {
+                Message = $"{ProjectShare.Describe(other)} 님이 이 프로젝트를 열어 두었어요.\n" +
+                          "읽기 전용으로 열면 내용은 볼 수 있지만 저장할 수 없어요 (다른 이름으로 저장은 가능).\n" +
+                          "그래도 편집하면 상대방은 읽기 전용으로 바뀌어요.",
+                SaveText = "읽기 전용으로 열기",
+                Discard = () => Dispatcher.InvokeAsync(() => LoadProjectFile(path, readOnly: false)),
+                DiscardText = "그래도 편집",
+                Width = 460,
+            });
+        }
+
+        private void LoadProjectFile(string path, bool readOnly)
         {
             ProjectFile file;
             try
@@ -378,11 +497,13 @@ namespace ProjectManagementBoard
                 ShowToast("불러오지 못했어요. 올바른 프로젝트 파일이 아니에요.", withUndo: false);
                 return;
             }
+            SetProject(path, readOnly);   // before the new cards dock, so their tools see the right files folder
             ReplaceBoard(file);
-            _currentFilePath = path;
             RememberFile(path);
             TakeSavedBaseline();
-            ShowToast($"‘{System.IO.Path.GetFileName(path)}’을 불러왔어요", withUndo: false);
+            ShowToast(readOnly
+                ? $"‘{System.IO.Path.GetFileName(path)}’을 읽기 전용으로 불러왔어요"
+                : $"‘{System.IO.Path.GetFileName(path)}’을 불러왔어요", withUndo: false);
         }
 
         /// <summary>+ 새 프로젝트: asks where to create a blank project file, then switches the board to it.</summary>
@@ -411,8 +532,8 @@ namespace ProjectManagementBoard
                 ShowToast($"프로젝트를 만들지 못했어요: {ex.Message}", withUndo: false);
                 return;
             }
+            SetProject(dialog.FileName, readOnly: false);
             ReplaceBoard(file);
-            _currentFilePath = dialog.FileName;
             RememberFile(dialog.FileName);
             TakeSavedBaseline();
             ShowToast($"‘{System.IO.Path.GetFileNameWithoutExtension(dialog.FileName)}’ 프로젝트를 만들었어요", withUndo: false);
@@ -470,9 +591,11 @@ namespace ProjectManagementBoard
 
         private void UpdateFileTitle()
         {
-            FileNameText.Text = _currentFilePath == null ? "새 프로젝트 (아직 저장 안 됨)" : System.IO.Path.GetFileName(_currentFilePath);
-            FileNameText.ToolTip = _currentFilePath ?? "저장을 누르면 파일 위치를 고를 수 있어요";
-            Title = _currentFilePath == null ? AppTitle : $"{CurrentFileName} - {AppTitle}";
+            string lockNote = _readOnly ? " · 읽기 전용" : "";
+            FileNameText.Text = _currentFilePath == null ? "새 프로젝트 (아직 저장 안 됨)" : System.IO.Path.GetFileName(_currentFilePath) + lockNote;
+            FileNameText.ToolTip = _currentFilePath == null ? "저장을 누르면 파일 위치를 고를 수 있어요"
+                : _readOnly ? $"{_currentFilePath}\n다른 사람이 편집 중이라 저장할 수 없어요 (다른 이름으로 저장은 가능)" : _currentFilePath;
+            Title = _currentFilePath == null ? AppTitle : $"{CurrentFileName}{lockNote} - {AppTitle}";
         }
 
         private void UpdateSaveIndicator()
@@ -550,11 +673,17 @@ namespace ProjectManagementBoard
                 ShowToast("Plugins 폴더에 관리 툴이 없어서 빈 카드를 만들었어요", withUndo: false);
                 return;
             }
+            // A scrolling list (icon, name, description): stays usable however many tools are installed.
+            var items = tools.Select(t => t is IBoardToolIcon icon
+                    ? new ListChoice(t.DisplayName, t.Description, icon.IconGlyph, icon.IconColor)
+                    : new ListChoice(t.DisplayName, t.Description, "\uE8A5", "#7F7F7F"))
+                .Append(new ListChoice(BlankCardOption, "툴 없이 이름만 있는 카드", "\uE710", "#595959"))
+                .ToList();
             var field = new EditField
             {
-                Label = "추가할 관리 툴",
-                Kind = FieldKind.Choice,
-                Options = tools.Select(t => t.DisplayName).Append(BlankCardOption).ToList(),
+                Label = $"추가할 관리 툴 · {tools.Count}개 (두 번 클릭하면 바로 다음 단계)",
+                Kind = FieldKind.List,
+                Items = items,
                 Value = tools[0].DisplayName,
             };
             // step 1: which tool → step 2: a new one or one saved on its own (*.pm<tool>)
@@ -564,7 +693,7 @@ namespace ProjectManagementBoard
                 if (tool == null) CreateCard(null, at);   // 빈 카드: nothing to load
                 else Dispatcher.InvokeAsync(() => AskNewOrLoad(tool, at));
             })
-            { SaveText = "다음" });
+            { SaveText = "다음", Width = 480, Light = true });
         }
 
         /// <summary>Step 2 of + 새 관리 툴: start the chosen tool empty, or load a tool file saved from its card.</summary>

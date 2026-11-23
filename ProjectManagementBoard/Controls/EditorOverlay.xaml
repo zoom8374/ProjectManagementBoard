@@ -10,6 +10,11 @@
             </ResourceDictionary.MergedDictionaries>
             <c:EqualsConverter x:Key="EqualsConverter"/>
             <c:ChoiceBrushConverter x:Key="ChoiceBrush"/>
+            <!-- List rows (dark dialog defaults; EditorOverlay.ApplyLight overrides them on DialogRoot for white dialogs) -->
+            <SolidColorBrush x:Key="ListRowBg" Color="#0AFFFFFF"/>
+            <SolidColorBrush x:Key="ListRowLine" Color="#1AFFFFFF"/>
+            <SolidColorBrush x:Key="ListRowHover" Color="#1AFFFFFF"/>
+            <SolidColorBrush x:Key="ListRowSelected" Color="#26FFFFFF"/>
         </ResourceDictionary>
     </UserControl.Resources>
     <Grid>
@@ -152,6 +157,68 @@
                                         </ItemsControl.ItemTemplate>
                                     </ItemsControl>
 
+                                    <!-- List fields: icon + title + description rows, scrolling when there are many -->
+                                    <ScrollViewer x:Name="ListScroll" Visibility="Collapsed" MaxHeight="480" Margin="0,0,0,2"
+                                                  VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                                                  Focusable="False">
+                                        <ItemsControl x:Name="ListItems" ItemsSource="{Binding Items}" Focusable="False" Margin="0,0,4,0">
+                                            <ItemsControl.ItemTemplate>
+                                                <DataTemplate>
+                                                    <Button Click="ListChoice_Click" MouseDoubleClick="ListChoice_DoubleClick" Cursor="Hand"
+                                                            Margin="0,0,0,4" FocusVisualStyle="{x:Null}" Focusable="False"
+                                                            ToolTip="{Binding Description}"
+                                                            HorizontalContentAlignment="Stretch">
+                                                        <Button.Template>
+                                                            <ControlTemplate TargetType="Button">
+                                                                <Border x:Name="Row" CornerRadius="9" Padding="8,5,12,5"
+                                                                        Background="{DynamicResource ListRowBg}" BorderBrush="{DynamicResource ListRowLine}"
+                                                                        BorderThickness="1.5">
+                                                                    <Grid>
+                                                                        <Grid.ColumnDefinitions>
+                                                                            <ColumnDefinition Width="Auto"/>
+                                                                            <ColumnDefinition Width="*"/>
+                                                                            <ColumnDefinition Width="Auto"/>
+                                                                        </Grid.ColumnDefinitions>
+                                                                        <Border Width="30" Height="30" CornerRadius="8" Background="{Binding Color}"
+                                                                                VerticalAlignment="Center">
+                                                                            <TextBlock Text="{Binding Glyph}" FontFamily="Segoe MDL2 Assets" FontSize="14"
+                                                                                       Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                                        </Border>
+                                                                        <StackPanel Grid.Column="1" Margin="10,0,8,0" VerticalAlignment="Center">
+                                                                            <TextBlock Text="{Binding Title}" FontSize="13.5" FontWeight="SemiBold"/>
+                                                                            <TextBlock Text="{Binding Description}" FontSize="11.5" Opacity="0.65"
+                                                                                       TextTrimming="CharacterEllipsis" Margin="0,1,0,0"/>
+                                                                        </StackPanel>
+                                                                        <TextBlock x:Name="Check" Grid.Column="2" Text="&#xE73E;" FontFamily="Segoe MDL2 Assets"
+                                                                                   FontSize="14" Foreground="{StaticResource AccentOrange}"
+                                                                                   VerticalAlignment="Center" Opacity="0"/>
+                                                                    </Grid>
+                                                                </Border>
+                                                                <ControlTemplate.Triggers>
+                                                                    <Trigger Property="IsMouseOver" Value="True">
+                                                                        <Setter TargetName="Row" Property="Background" Value="{DynamicResource ListRowHover}"/>
+                                                                    </Trigger>
+                                                                    <DataTrigger Value="True">
+                                                                        <DataTrigger.Binding>
+                                                                            <MultiBinding Converter="{StaticResource EqualsConverter}">
+                                                                                <Binding Path="Title"/>
+                                                                                <Binding Path="DataContext.Value"
+                                                                                         RelativeSource="{RelativeSource AncestorType=ItemsControl}"/>
+                                                                            </MultiBinding>
+                                                                        </DataTrigger.Binding>
+                                                                        <Setter TargetName="Row" Property="Background" Value="{DynamicResource ListRowSelected}"/>
+                                                                        <Setter TargetName="Row" Property="BorderBrush" Value="{StaticResource AccentOrange}"/>
+                                                                        <Setter TargetName="Check" Property="Opacity" Value="1"/>
+                                                                    </DataTrigger>
+                                                                </ControlTemplate.Triggers>
+                                                            </ControlTemplate>
+                                                        </Button.Template>
+                                                    </Button>
+                                                </DataTemplate>
+                                            </ItemsControl.ItemTemplate>
+                                        </ItemsControl>
+                                    </ScrollViewer>
+
                                     <Grid x:Name="TextRow">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="Auto"/>
@@ -177,6 +244,10 @@
                                     </DataTrigger>
                                     <DataTrigger Binding="{Binding Kind}" Value="Choice">
                                         <Setter TargetName="Options" Property="Visibility" Value="Visible"/>
+                                        <Setter TargetName="TextRow" Property="Visibility" Value="Collapsed"/>
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding Kind}" Value="List">
+                                        <Setter TargetName="ListScroll" Property="Visibility" Value="Visible"/>
                                         <Setter TargetName="TextRow" Property="Visibility" Value="Collapsed"/>
                                     </DataTrigger>
                                     <DataTrigger Binding="{Binding Kind}" Value="Path">
