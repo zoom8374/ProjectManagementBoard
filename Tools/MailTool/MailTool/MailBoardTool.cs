@@ -24,8 +24,10 @@ namespace MailTool
 
         public IBoardToolInstance CreateInstance() => new Instance();
 
-        private sealed class Instance : IBoardToolInstance, IBoardToolProjectFile
+        private sealed class Instance : IBoardToolInstance, IBoardToolProjectFile, IBoardToolFontSize
         {
+            public void ChangeFontSize(int step) => _view.ChangeFontSize(step);
+
             private static readonly JsonSerializerOptions Options = new();
             private MailView _view = new(new MailState());
             private string? _project;

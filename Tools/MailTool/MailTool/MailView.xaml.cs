@@ -55,9 +55,39 @@ namespace MailTool
             BuildList();
             ShowDetail(animate: false);
             UpdateAvailability();
+
+            // text scale: rows / captures / buttons created later are scaled one by one from their Loaded event
+            AddHandler(FrameworkElement.LoadedEvent, new RoutedEventHandler((_, e) =>
+            {
+                if (e.OriginalSource is RichTextBox box) ScaleBody(box);
+                else if (e.OriginalSource is DependencyObject d) FontScaler.ApplyOne(d, data.FontScale);
+            }), handledEventsToo: true);
+            Loaded += (_, _) => FontScaler.Apply(this, data.FontScale);
         }
 
         public MailState Snapshot() => data;
+
+        /// <summary>One step bigger (+1) / smaller (-1) for all text of the tool.</summary>
+        public void ChangeFontSize(int step)
+        {
+            data.FontScale = FontScaler.Clamp(data.FontScale + step * FontScaler.Step);
+            FontScaler.Apply(this, data.FontScale);
+            ScaleBodies(this);
+        }
+
+        /// <summary>
+        /// The mail body is a FlowDocument with its own absolute sizes (CSS), which the tree walk cannot reach, so the whole
+        /// RichTextBox is scaled instead; being a LayoutTransform the text re-wraps to the card's width.
+        /// </summary>
+        void ScaleBody(RichTextBox box) =>
+            box.LayoutTransform = Math.Abs(data.FontScale - 1) < 0.001 ? Transform.Identity : new ScaleTransform(data.FontScale, data.FontScale);
+
+        void ScaleBodies(DependencyObject root)
+        {
+            if (root is RichTextBox box) { ScaleBody(box); return; }
+            int n = VisualTreeHelper.GetChildrenCount(root);
+            for (int i = 0; i < n; i++) ScaleBodies(VisualTreeHelper.GetChild(root, i));
+        }
 
         /// <summary>From the board (IBoardToolProjectFile): where the project lives and whether we may write.</summary>
         public void SetProjectFile(string? path, bool isReadOnly)

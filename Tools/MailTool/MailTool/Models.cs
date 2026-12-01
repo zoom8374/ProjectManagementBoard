@@ -81,8 +81,12 @@ namespace MailTool
         /// <summary>List order: "received" (받은날짜), "sent" (보낸날짜), "company" (업체), "from" (보낸사람).</summary>
         public string SortBy { get; set; } = "received";
 
+        /// <summary>Text scale of the whole tool (1 = original sizes), changed with − / + on the card; see <see cref="FontScaler"/>.</summary>
+        public double FontScale { get; set; } = 1;
+
         public MailState Normalize()
         {
+            FontScale = FontScaler.Clamp(FontScale);
             Mails ??= new();
             Mails.RemoveAll(m => m == null);
             foreach (var m in Mails)
