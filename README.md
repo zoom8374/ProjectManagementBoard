@@ -30,7 +30,7 @@ Visual Studio에서는 `ProjectManagementBoard.slnx`를 열면 보드와 모든 
 3. `ProjectManagementBoard.slnx`의 `Tools` 폴더에 프로젝트를 추가합니다.
 4. 빌드 후 보드에서 `+ 새 관리 툴`로 추가합니다.
 
-참고용 예: `Tools/MemoTool`(가장 단순), `Tools/CheckMemoTool`(MVVM, 상태 저장), `Tools/CalendarTool`(큰 화면, 기본 카드 크기 지정 `IBoardToolDefaultSize`), `Tools/TaskSheetTool`(작업 체크리스트, 엑셀 가져오기), `Tools/MailTool`(메일 캡쳐·첨부, 프로젝트 옆 폴더 사용 `IBoardToolProjectFile`).
+참고용 예: `Tools/MemoTool`(가장 단순), `Tools/CheckMemoTool`(MVVM, 상태 저장), `Tools/CalendarTool`(큰 화면, 기본 카드 크기 지정 `IBoardToolDefaultSize`), `Tools/TaskSheetTool`(작업 체크리스트, 엑셀 가져오기), `Tools/AttachTool`(NAS 첨부 업로드·삭제·열기, WebDAV), `Tools/MailTool`(메일 캡쳐·첨부, 프로젝트 옆 폴더 사용 `IBoardToolProjectFile`).
 
 ## 팀 개발 규칙
 
