@@ -305,9 +305,101 @@ namespace AttachTool
             row.MouseLeave += (_, _) => bg.BeginAnimation(SolidColorBrush.ColorProperty, new ColorAnimation(Color.FromArgb(0x14, 255, 255, 255), TimeSpan.FromMilliseconds(180)));
             row.MouseLeftButtonDown += (_, e) =>
             {
-                if (e.ClickCount == 2) { _ = OpenAsync(item); e.Handled = true; }
+                if (e.ClickCount == 2) { _ = OpenAsync(item); e.Handled = true; return; }
+                if (busy || dragging || settling) return;
+                dragPending = row;
+                dragStart = e.GetPosition(list);   // a drag starts once the mouse has moved far enough (see MouseMove)
             };
+            row.MouseMove += (_, e) =>
+            {
+                if (dragPending != row || e.LeftButton != MouseButtonState.Pressed) return;
+                var p = e.GetPosition(list);
+                if (!dragging)
+                {
+                    if (Math.Abs(p.Y - dragStart.Y) < SystemParameters.MinimumVerticalDragDistance) return;
+                    BeginDrag(row);
+                }
+                UpdateDrag(row, p);
+            };
+            row.MouseLeftButtonUp += (_, _) => { if (dragging && dragRow == row) EndDrag(row, item); dragPending = null; };
+            row.LostMouseCapture += (_, _) => { if (dragging && dragRow == row) EndDrag(row, item); };
+            row.ToolTip = "드래그해서 순서 변경 · 더블클릭하면 NAS의 파일을 열어요";
             return row;
+        }
+
+        // ───────────────────────── reorder (drag a row up / down) ─────────────────────────
+
+        Border? dragPending, dragRow;
+        bool dragging, settling;
+        Point dragStart;
+        List<Border> dragRows = new();
+        int dragFrom, dragTo;
+        double dragSlot;
+
+        void BeginDrag(Border row)
+        {
+            dragRows = list.Children.OfType<Border>().ToList();
+            dragFrom = dragTo = dragRows.IndexOf(row);
+            if (dragFrom < 0 || dragRows.Count < 2) { dragPending = null; return; }
+            dragSlot = dragRows[0].ActualHeight + dragRows[0].Margin.Bottom;   // all rows are equally tall
+            foreach (var r in dragRows) { r.BeginAnimation(OpacityProperty, null); r.Opacity = 1; r.RenderTransform = new TranslateTransform(); }
+
+            dragging = true;
+            dragRow = row;
+            Panel.SetZIndex(row, 10);
+            row.Opacity = 0.92;
+            row.Effect = new System.Windows.Media.Effects.DropShadowEffect { BlurRadius = 14, ShadowDepth = 3, Opacity = 0.45 };
+            row.Cursor = Cursors.SizeNS;
+            row.CaptureMouse();
+        }
+
+        void UpdateDrag(Border row, Point p)
+        {
+            if (!dragging || dragRow != row) return;
+            double dy = Math.Clamp(p.Y - dragStart.Y, -dragFrom * dragSlot, (dragRows.Count - 1 - dragFrom) * dragSlot);
+            ((TranslateTransform)row.RenderTransform).Y = dy;
+
+            int to = Math.Clamp((int)Math.Round(dragFrom + dy / dragSlot), 0, dragRows.Count - 1);
+            if (to == dragTo) return;
+            dragTo = to;
+            // the rows the dragged one passes make room for it
+            for (int j = 0; j < dragRows.Count; j++)
+            {
+                if (j == dragFrom) continue;
+                double shift = dragFrom < dragTo && j > dragFrom && j <= dragTo ? -dragSlot
+                             : dragFrom > dragTo && j >= dragTo && j < dragFrom ? dragSlot : 0;
+                ((TranslateTransform)dragRows[j].RenderTransform).BeginAnimation(TranslateTransform.YProperty,
+                    new DoubleAnimation(shift, TimeSpan.FromMilliseconds(180)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } });
+            }
+        }
+
+        void EndDrag(Border row, AttachItem item)
+        {
+            if (!dragging) return;
+            dragging = false;
+            settling = true;
+            int from = dragFrom, to = dragTo;
+            row.ReleaseMouseCapture();
+
+            // glide into the slot, then store the new order
+            var glide = new DoubleAnimation((to - from) * dragSlot, TimeSpan.FromMilliseconds(150)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } };
+            glide.Completed += (_, _) =>
+            {
+                if (from != to)
+                {
+                    // the list shows data.Items newest-first, i.e. reversed: move within the displayed order, then write it back reversed
+                    var shown = Enumerable.Reverse(data.Items).ToList();
+                    shown.RemoveAt(from);
+                    shown.Insert(to, item);
+                    shown.Reverse();
+                    data.Items.Clear();
+                    data.Items.AddRange(shown);
+                }
+                dragRow = dragPending = null;
+                settling = false;
+                Refresh(null);
+            };
+            ((TranslateTransform)row.RenderTransform).BeginAnimation(TranslateTransform.YProperty, glide);
         }
 
         static string SizeText(long bytes) =>
